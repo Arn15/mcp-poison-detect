@@ -197,3 +197,10 @@ eval:
 
 checkpoint:
   every_n_items: 20
+
+export:                              # Scanner step 1: package the final detector (scripts/export_scanner_model.py)
+  ckpt: null                         # <adv_train run>/ckpt_adv (round-2, seed 42)
+  repo_id: aryennam/mcp-poison-detector
+  private: false
+  push: false                        # true = upload to the Hugging Face Hub (HF_TOKEN with write access)
+  fprs: [0.01, 0.05]
