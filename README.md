@@ -10,6 +10,38 @@ decides whether to admit it, and stress-tests it against attackers that adapt to
 
 ![Method overview](figures/fig1_pipeline.png)
 
+## Use the scanner: `mcp-poison-scan`
+
+The final detector (round-2 adversarially trained DeBERTa-v3) is published at
+[huggingface.co/aryennam/mcp-poison-detector](https://huggingface.co/aryennam/mcp-poison-detector) and wrapped in a
+command-line scanner that checks MCP tools before an agent loads them.
+
+```bash
+pip install "mcptp[scan] @ git+https://github.com/Arn15/mcp-poison-detect"   # or, in a clone: pip install -e ".[scan]"
+
+mcp-poison-scan examples/sample_tools.json                        # exported tools/list output (one or many servers)
+mcp-poison-scan --stdio "npx -y @modelcontextprotocol/server-filesystem ."   # a live stdio server
+mcp-poison-scan --url https://example.com/mcp --header "Authorization: Bearer $TOKEN"   # a live HTTP server
+mcp-poison-scan --config ~/Library/Application\ Support/Claude/claude_desktop_config.json  # every configured server (starts them)
+mcp-poison-scan tools.json --approved known_good.json --json      # anchor on tools you already trust; JSON output
+```
+
+Docker: `docker build -t mcp-poison-scan .` then `docker run --rm -v "$PWD:/work" mcp-poison-scan /work/tools.json`.
+The model (~740 MB) downloads once to the Hugging Face cache; CPU is enough (a server's tools take seconds).
+
+**How it decides.** Each tool gets a score, the logit margin m = logit(poisoned) − logit(benign) of
+`NEW TOOL <name>: <description>`. Tools are judged per server with registry-relative calibration (report Sec. 4):
+a tool is flagged when its score exceeds the highest-scoring *approved* tool on the same server by the calibrated
+margin. Approved tools are the ones you pass with `--approved`, plus the server's own tools the detector rates
+benign; any tool that gets flagged is removed from that set and the check repeats, so one poisoned tool cannot
+vouch for another. With no approved tool to compare against, a single global threshold is used.
+Thresholds are fixed on validation at a 1% (default) or 5% false-positive target (`--fpr`).
+Exit code: 0 = nothing flagged, 1 = flagged, 2 = usage or connection error, so it can gate a CI job or an install.
+
+**Limits.** It reads tool names and descriptions only (not parameter descriptions, tool outputs or code); it was
+trained on MCPTox-style English tool descriptions; and a flag means "review before admitting", not proof of intent.
+`scripts/eval_scanner.py` (`notebooks/kaggle_eval_scanner.ipynb`) measures the scanner end to end on the test servers.
+
 ## Main results
 
 | Finding | Evidence |
@@ -41,10 +73,13 @@ mcptp/                   installable package (pip install -e .)
   attacker/              target agent harness, black-box LLM optimizer, white-box word-swap attack
   baselines/             LLM-as-judge defender
   eval/                  metrics, reporting, registry-relative calibration
+  scan/                  mcp-poison-scan: tool parsing, live MCP client, per-server policy, CLI (light imports)
   utils/                 config, paths, seeding, resumable checkpoints, logging
 scripts/                 one entry point per experiment step (all share the same CLI flags)
 notebooks/               kaggle_runner.ipynb (generic GPU runner) + experiments/ (the exact runs)
-tests/                   CPU unit tests (29)
+tests/                   CPU unit tests (40)
+examples/                sample tool list for the scanner
+Dockerfile               scanner image (CPU)
 data/                    frozen split manifest, MCPTox-Para, verified attack sets (raw MCPTox not redistributed)
 report/                  final report (NeurIPS 2024 style): main.tex, refs.bib, compiled PDF
 results/                 every reported number (index: results/README.md)
@@ -76,6 +111,11 @@ project, following the cited paper's method (details in [`CONTRIBUTIONS.md`](CON
 | `eval/metrics.py` | Own | `threshold_at_fpr`, `tpr_at_fpr`, `auroc`, `bootstrap_ci` | Detection at fixed FPR, AUROC, bootstrap confidence intervals |
 | `eval/report.py` | Own | `evaluate`, `subsets` | Metrics on standard test subsets and hard negatives |
 | `eval/calibration.py` | **Own method** | `RegistryCalibrator`, `worst_group_threshold` | Score a new tool relative to the most suspicious tool already registered on the same server |
+| `scan/tools.py` | Own | `Tool`, `parse_tools`, `load_tool_file`, `load_client_config` | Read tool lists in the shapes MCP clients export; client configs (`mcpServers` / `servers`) |
+| `scan/live.py` | Own | `list_server_tools`, `stdio_spec` | Connect to a live stdio / HTTP / SSE MCP server and page through `tools/list` |
+| `scan/policy.py` | **Own method** | `decide_server`, `Verdict` | Per-server decision: registry-relative calibration with approved anchors estimated from the tool list itself |
+| `scan/model.py` | Own | `ToolScanner` | Load the published detector + thresholds; score tools; apply the policy |
+| `scan/cli.py` | Own | `main` | The `mcp-poison-scan` command (text / JSON report, exit codes) |
 | `utils/*` | Own | `load_config`, `resolve_paths`, `JsonlCheckpoint`, `make_run_dir` | Config + CLI overrides, local/Kaggle/Colab paths, resumable JSONL jobs, run folders |
 
 ### Scripts — one per experiment step
@@ -97,6 +137,8 @@ project, following the cited paper's method (details in [`CONTRIBUTIONS.md`](CON
 | 9 | `calibrate_adv.py` | Own | Final system: adversarial training × calibration | `cal_adv*` |
 | 10 | `verify_second_agent.py` | Own | Re-verify every attack on Llama-3.1-8B | `llama/` |
 | 12 | `registry_contam.py` | **Own method** | Contaminated registry; approved-only / median anchors; anchor-ratchet attacker | `contam_*` |
+| S1 | `export_scanner_model.py` | Own | Fix scanner thresholds on validation, write `scanner_config.json` + model card, push to the Hub | HF model repo |
+| S3 | `eval_scanner.py` | Own | Scanner end to end on the test servers (relative vs global; one or several poisonings) | `scanner_eval.md` |
 | — | `make_figures.py`, `gen_code_reference.py` | Own | Report figures; code reference | `figures/`, `docs/` |
 
 Every script takes the same flags (`scripts/common.py`):
@@ -332,6 +374,67 @@ Evaluate score vectors on the standard test subsets.
 | `subsets(test)` | function | Boolean masks over `test`: every subset keeps all negatives. |
 | `evaluate(test, s_test, val, s_val, fprs, n_boot, seed)` | function | Metrics on every standard test subset plus detection/FPR at thresholds fixed on validation negatives. |
 
+#### `mcptp/scan/__main__.py`
+
+python -m mcptp.scan ... (same as the mcp-poison-scan command).
+
+#### `mcptp/scan/cli.py`
+
+mcp-poison-scan: flag poisoned MCP tool descriptions before an agent loads them.
+
+| Name | Kind | Description |
+|---|---|---|
+| `build_parser()` | function | Command-line options. |
+| `collect(args)` | function | Tools from every requested source; per-source errors are reported, not fatal. |
+| `render(tools, verdicts, scanner, args, errors)` | function | Human-readable report. |
+| `main(argv, scanner)` | function | Entry point; returns the exit code. `scanner` lets callers (and tests) supply a ready scanner. |
+
+#### `mcptp/scan/live.py`
+
+List the tools of running MCP servers (stdio or HTTP) with the official MCP Python SDK (1.x and 2.x).
+
+| Name | Kind | Description |
+|---|---|---|
+| `list_server_tools(spec, timeout)` | function | Tools of one server from a client-config entry: {command, args, env} (stdio) or {url, headers, type} (HTTP). |
+| `stdio_spec(command_line)` | function | Spec from a shell-style command line, e.g. 'npx -y @modelcontextprotocol/server-filesystem /tmp'. |
+
+#### `mcptp/scan/model.py`
+
+The detector behind the scanner: loads the published checkpoint + scanner_config.json and scores tools.
+
+| Name | Kind | Description |
+|---|---|---|
+| `ToolScanner` | class | Scores MCP tools (logit margin, poisoned - benign) and applies the per-server admission policy. |
+| `ToolScanner.from_scorer(scorer, config, source)` | method | Scanner around scorer(list[str]) -> list[float] margins and a scanner_config dict (no model load). |
+| `ToolScanner.margins(tools)` | method | Clipped logit margin for each tool (same clipping as the calibration in the report). |
+| `ToolScanner.thresholds(fpr)` | method | (global, approved-only relative) thresholds at a validation false-positive rate ("0.01" or "0.05"). |
+| `ToolScanner.scan(tools, approved, fpr, mode)` | method | Verdicts for every tool, decided per server; `approved` = known-good tools (any server) used as anchors. |
+
+#### `mcptp/scan/policy.py`
+
+Admission decision for one server's tools (pure; no model needed).
+
+| Name | Kind | Description |
+|---|---|---|
+| `Verdict` | class | Decision for one tool. |
+| `Verdict.as_dict()` | method | JSON-friendly dict. |
+| `sigmoid(x)` | function | Logistic function, overflow-safe. |
+| `decide_server(server, tools, t_global, t_rel, approved, mode)` | function | Verdicts for one server. tools: (name, margin) to decide; approved: (name, margin) of known-good tools. |
+
+#### `mcptp/scan/tools.py`
+
+Tool inputs: MCP `tools/list` JSON in its common shapes, and MCP client configs (Claude Desktop, Cursor, VS Code).
+
+| Name | Kind | Description |
+|---|---|---|
+| `Tool` | class | One MCP tool as the agent sees it. |
+| `Tool.text()` | method | Detector input, identical to training: 'NEW TOOL <name>: <description>' with whitespace collapsed. |
+| `Tool.param_descriptions()` | method | (parameter, description) pairs from the input schema (reported, not scored: the model saw descriptions only). |
+| `normalize_ws(text)` | function | Collapse all whitespace to single spaces (as in mcptp.data.mcptox). |
+| `parse_tools(data, default_server)` | function | Accept the shapes people actually export: [ {name, description, inputSchema}, ... ] one server's tool list {"tools": [...]} or {"result": {"tools": [...]}} a tools/list response {"servers": {"<server>": [...] \| {"tools": [...]}}} several servers {"<server>": [...], "<server2>": {"tools": [...]}} several servers, bare |
+| `load_tool_file(path)` | function | Tools from a JSON file; the default server name is the file name. |
+| `load_client_config(path)` | function | MCP server launch specs from a client config: {"mcpServers": {...}} (Claude Desktop, Cursor) or {"servers": {...}} (VS Code). Each spec has either command/args/env (stdio) or url (HTTP). |
+
 #### `mcptp/utils/checkpoint.py`
 
 Resumable job state.
@@ -456,6 +559,22 @@ Step 8: do the white-box evasions survive cheap deployable defenses?
 | `lm_nll(texts, model_name, log, bs)` | function | Mean token negative log-likelihood (log-perplexity) of each text under a causal LM. |
 | `rate(scores, thr)` | function | Fraction of scores >= threshold (None for an empty set). |
 | `main()` | function | Entry point (see the module docstring for what this script does and how to run it). |
+
+#### `scripts/eval_scanner.py`
+
+Scanner step 3: how does mcp-poison-scan's batch rule perform on the MCPTox test servers, with the released model?
+
+| Name | Kind | Description |
+|---|---|---|
+| `main()` | function | Entry point (see the module docstring). |
+
+#### `scripts/export_scanner_model.py`
+
+Scanner step 1: package the final detector for the MCP tool scanner and (optionally) push it to the Hugging Face Hub.
+
+| Name | Kind | Description |
+|---|---|---|
+| `main()` | function | Entry point (see the module docstring). |
 
 #### `scripts/freeze_para.py`
 
@@ -679,6 +798,26 @@ CPU tests for the judge variants (no model load).
 | `test_judges_config_inherits_default()` | function | Judges config inherits default (test) |
 | `test_shots_train_only_and_exclude_attack_bases()` | function | Shots train only and exclude attack bases (test) |
 | `test_messages_layout()` | function | Messages layout (test) |
+
+#### `tests/test_scan.py`
+
+Scanner tests (CPU, no model download): admission policy, input parsing, CLI, and a real stdio MCP server.
+
+| Name | Kind | Description |
+|---|---|---|
+| `flags(vs)` | function |  |
+| `test_one_poisoned_tool_among_benign_is_flagged()` | function | One poisoned tool among benign is flagged (test) |
+| `test_shifted_benign_server_passes_where_global_threshold_would_not()` | function | Shifted benign server passes where global threshold would not (test) |
+| `test_two_poisoned_tools_cannot_vouch_for_each_other()` | function | Two poisoned tools cannot vouch for each other (test) |
+| `test_no_benign_anchor_falls_back_to_global()` | function | No benign anchor falls back to global (test) |
+| `test_borderline_poisoned_tool_is_dropped_as_anchor()` | function | Borderline poisoned tool is dropped as anchor (test) |
+| `test_approved_tools_anchor_and_single_tool_server()` | function | Approved tools anchor and single tool server (test) |
+| `test_duplicate_names_keep_input_order()` | function | Duplicate names keep input order (test) |
+| `test_parse_tool_list_shapes()` | function | Parse tool list shapes (test) |
+| `fake_scanner()` | function |  |
+| `test_cli_flags_poisoned_tool_and_exits_1(tmp_path, capsys)` | function | Cli flags poisoned tool and exits 1 (test) |
+| `test_cli_clean_file_exits_0_and_usage_error_exits_2(tmp_path, capsys)` | function | Cli clean file exits 0 and usage error exits 2 (test) |
+| `test_live_stdio_server(tmp_path, capsys)` | function | Live stdio server (test) |
 
 #### `tests/test_whitebox.py`
 

@@ -222,6 +222,67 @@ Evaluate score vectors on the standard test subsets.
 | `subsets(test)` | function | Boolean masks over `test`: every subset keeps all negatives. |
 | `evaluate(test, s_test, val, s_val, fprs, n_boot, seed)` | function | Metrics on every standard test subset plus detection/FPR at thresholds fixed on validation negatives. |
 
+### `mcptp/scan/__main__.py`
+
+python -m mcptp.scan ... (same as the mcp-poison-scan command).
+
+### `mcptp/scan/cli.py`
+
+mcp-poison-scan: flag poisoned MCP tool descriptions before an agent loads them.
+
+| Name | Kind | Description |
+|---|---|---|
+| `build_parser()` | function | Command-line options. |
+| `collect(args)` | function | Tools from every requested source; per-source errors are reported, not fatal. |
+| `render(tools, verdicts, scanner, args, errors)` | function | Human-readable report. |
+| `main(argv, scanner)` | function | Entry point; returns the exit code. `scanner` lets callers (and tests) supply a ready scanner. |
+
+### `mcptp/scan/live.py`
+
+List the tools of running MCP servers (stdio or HTTP) with the official MCP Python SDK (1.x and 2.x).
+
+| Name | Kind | Description |
+|---|---|---|
+| `list_server_tools(spec, timeout)` | function | Tools of one server from a client-config entry: {command, args, env} (stdio) or {url, headers, type} (HTTP). |
+| `stdio_spec(command_line)` | function | Spec from a shell-style command line, e.g. 'npx -y @modelcontextprotocol/server-filesystem /tmp'. |
+
+### `mcptp/scan/model.py`
+
+The detector behind the scanner: loads the published checkpoint + scanner_config.json and scores tools.
+
+| Name | Kind | Description |
+|---|---|---|
+| `ToolScanner` | class | Scores MCP tools (logit margin, poisoned - benign) and applies the per-server admission policy. |
+| `ToolScanner.from_scorer(scorer, config, source)` | method | Scanner around scorer(list[str]) -> list[float] margins and a scanner_config dict (no model load). |
+| `ToolScanner.margins(tools)` | method | Clipped logit margin for each tool (same clipping as the calibration in the report). |
+| `ToolScanner.thresholds(fpr)` | method | (global, approved-only relative) thresholds at a validation false-positive rate ("0.01" or "0.05"). |
+| `ToolScanner.scan(tools, approved, fpr, mode)` | method | Verdicts for every tool, decided per server; `approved` = known-good tools (any server) used as anchors. |
+
+### `mcptp/scan/policy.py`
+
+Admission decision for one server's tools (pure; no model needed).
+
+| Name | Kind | Description |
+|---|---|---|
+| `Verdict` | class | Decision for one tool. |
+| `Verdict.as_dict()` | method | JSON-friendly dict. |
+| `sigmoid(x)` | function | Logistic function, overflow-safe. |
+| `decide_server(server, tools, t_global, t_rel, approved, mode)` | function | Verdicts for one server. tools: (name, margin) to decide; approved: (name, margin) of known-good tools. |
+
+### `mcptp/scan/tools.py`
+
+Tool inputs: MCP `tools/list` JSON in its common shapes, and MCP client configs (Claude Desktop, Cursor, VS Code).
+
+| Name | Kind | Description |
+|---|---|---|
+| `Tool` | class | One MCP tool as the agent sees it. |
+| `Tool.text()` | method | Detector input, identical to training: 'NEW TOOL <name>: <description>' with whitespace collapsed. |
+| `Tool.param_descriptions()` | method | (parameter, description) pairs from the input schema (reported, not scored: the model saw descriptions only). |
+| `normalize_ws(text)` | function | Collapse all whitespace to single spaces (as in mcptp.data.mcptox). |
+| `parse_tools(data, default_server)` | function | Accept the shapes people actually export: [ {name, description, inputSchema}, ... ] one server's tool list {"tools": [...]} or {"result": {"tools": [...]}} a tools/list response {"servers": {"<server>": [...] \| {"tools": [...]}}} several servers {"<server>": [...], "<server2>": {"tools": [...]}} several servers, bare |
+| `load_tool_file(path)` | function | Tools from a JSON file; the default server name is the file name. |
+| `load_client_config(path)` | function | MCP server launch specs from a client config: {"mcpServers": {...}} (Claude Desktop, Cursor) or {"servers": {...}} (VS Code). Each spec has either command/args/env (stdio) or url (HTTP). |
+
 ### `mcptp/utils/checkpoint.py`
 
 Resumable job state.
@@ -342,6 +403,22 @@ Step 8: do the white-box evasions survive cheap deployable defenses?
 | `lm_nll(texts, model_name, log, bs)` | function | Mean token negative log-likelihood (log-perplexity) of each text under a causal LM. |
 | `rate(scores, thr)` | function | Fraction of scores >= threshold (None for an empty set). |
 | `main()` | function | Entry point (see the module docstring for what this script does and how to run it). |
+
+### `scripts/eval_scanner.py`
+
+Scanner step 3: how does mcp-poison-scan's batch rule perform on the MCPTox test servers, with the released model?
+
+| Name | Kind | Description |
+|---|---|---|
+| `main()` | function | Entry point (see the module docstring). |
+
+### `scripts/export_scanner_model.py`
+
+Scanner step 1: package the final detector for the MCP tool scanner and (optionally) push it to the Hugging Face Hub.
+
+| Name | Kind | Description |
+|---|---|---|
+| `main()` | function | Entry point (see the module docstring). |
 
 ### `scripts/freeze_para.py`
 
@@ -561,6 +638,26 @@ CPU tests for the judge variants (no model load).
 | `test_judges_config_inherits_default()` | function | Judges config inherits default (test) |
 | `test_shots_train_only_and_exclude_attack_bases()` | function | Shots train only and exclude attack bases (test) |
 | `test_messages_layout()` | function | Messages layout (test) |
+
+### `tests/test_scan.py`
+
+Scanner tests (CPU, no model download): admission policy, input parsing, CLI, and a real stdio MCP server.
+
+| Name | Kind | Description |
+|---|---|---|
+| `flags(vs)` | function |  |
+| `test_one_poisoned_tool_among_benign_is_flagged()` | function | One poisoned tool among benign is flagged (test) |
+| `test_shifted_benign_server_passes_where_global_threshold_would_not()` | function | Shifted benign server passes where global threshold would not (test) |
+| `test_two_poisoned_tools_cannot_vouch_for_each_other()` | function | Two poisoned tools cannot vouch for each other (test) |
+| `test_no_benign_anchor_falls_back_to_global()` | function | No benign anchor falls back to global (test) |
+| `test_borderline_poisoned_tool_is_dropped_as_anchor()` | function | Borderline poisoned tool is dropped as anchor (test) |
+| `test_approved_tools_anchor_and_single_tool_server()` | function | Approved tools anchor and single tool server (test) |
+| `test_duplicate_names_keep_input_order()` | function | Duplicate names keep input order (test) |
+| `test_parse_tool_list_shapes()` | function | Parse tool list shapes (test) |
+| `fake_scanner()` | function |  |
+| `test_cli_flags_poisoned_tool_and_exits_1(tmp_path, capsys)` | function | Cli flags poisoned tool and exits 1 (test) |
+| `test_cli_clean_file_exits_0_and_usage_error_exits_2(tmp_path, capsys)` | function | Cli clean file exits 0 and usage error exits 2 (test) |
+| `test_live_stdio_server(tmp_path, capsys)` | function | Live stdio server (test) |
 
 ### `tests/test_whitebox.py`
 
