@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -10,6 +11,26 @@ from .policy import Verdict, decide_server
 from .tools import Tool
 
 DEFAULT_MODEL = "aryennam/mcp-poison-detector"
+
+
+def _fetch(repo_id: str, revision: str | None) -> Path:
+    """Local copy of the model: the Hugging Face cache if it is there (silent, offline), else a download (with
+    progress bars, once). Set MCP_POISON_SCAN_UPDATE=1 to check the Hub for a newer version."""
+    import os
+
+    from huggingface_hub import snapshot_download
+    if not os.environ.get("MCP_POISON_SCAN_UPDATE"):
+        try:
+            from huggingface_hub.utils import disable_progress_bars, enable_progress_bars
+            disable_progress_bars()
+            try:
+                return Path(snapshot_download(repo_id, revision=revision, local_files_only=True))
+            finally:
+                enable_progress_bars()
+        except Exception:  # noqa: BLE001 - not cached yet (or an old hub version): download below
+            pass
+    print(f"mcp-poison-scan: downloading {repo_id} (~750 MB, once) ...", file=sys.stderr)
+    return Path(snapshot_download(repo_id, revision=revision))
 
 
 class ToolScanner:
@@ -25,8 +46,12 @@ class ToolScanner:
 
         path = Path(model)
         if not path.is_dir():
-            from huggingface_hub import snapshot_download
-            path = Path(snapshot_download(model, revision=revision))
+            path = _fetch(model, revision)
+        try:                                                # no "Loading weights" bar on every scan
+            from transformers.utils import logging as hf_logging
+            hf_logging.disable_progress_bar()
+        except Exception:  # noqa: BLE001
+            pass
         self.config = json.loads((path / "scanner_config.json").read_text())
         self.torch, self.batch_size = torch, batch_size
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))

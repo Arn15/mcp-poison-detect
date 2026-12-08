@@ -129,4 +129,13 @@ def test_live_stdio_server(tmp_path, capsys):
     code = main(["--stdio", f"{sys.executable} {srv}", "--json"], scanner=fake_scanner())
     data = json.loads(capsys.readouterr().out)
     assert data["errors"] == [] and {t["name"]: t["flagged"] for t in data["tools"]} == {"add": False, "notes": True}
+    assert {t["server"] for t in data["tools"]} == {"demo"}           # the server's own name from initialize
     assert code == 1
+
+
+def test_command_label():
+    from mcptp.scan.live import command_label, stdio_spec
+    cases = {"npx -y @modelcontextprotocol/server-filesystem .": "server-filesystem", "uvx mcp-server-git": "mcp-server-git",
+             "python -m pkg.server": "pkg.server", "python3 /a/srv.py": "srv", "npx -y pkg@1.2.3": "pkg",
+             "/usr/bin/my-server --port 3": "my-server"}
+    assert {c: command_label(stdio_spec(c)) for c in cases} == cases

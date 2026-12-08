@@ -27,7 +27,7 @@ mcp-poison-scan tools.json --approved known_good.json --json      # anchor on to
 ```
 
 Docker: `docker build -t mcp-poison-scan .` then `docker run --rm -v "$PWD:/work" mcp-poison-scan /work/tools.json`.
-The model (~740 MB) downloads once to the Hugging Face cache; CPU is enough (a server's tools take seconds).
+The model (~740 MB) downloads once to the Hugging Face cache and later runs load it from there without network (set `MCP_POISON_SCAN_UPDATE=1` to check for a newer version); CPU is enough (a server's tools take seconds).
 
 **How it decides.** Each tool gets a score, the logit margin m = logit(poisoned) − logit(benign) of
 `NEW TOOL <name>: <description>`. Tools are judged per server with registry-relative calibration (report Sec. 4):
@@ -410,7 +410,9 @@ List the tools of running MCP servers (stdio or HTTP) with the official MCP Pyth
 | Name | Kind | Description |
 |---|---|---|
 | `list_server_tools(spec, timeout)` | function | Tools of one server from a client-config entry: {command, args, env} (stdio) or {url, headers, type} (HTTP). |
+| `list_server(spec, timeout)` | function | (the server's own name, if it reports one; its tools) for a client-config entry. |
 | `stdio_spec(command_line)` | function | Spec from a shell-style command line, e.g. 'npx -y @modelcontextprotocol/server-filesystem /tmp'. |
+| `command_label(spec)` | function | Readable server label from a stdio command: 'npx -y @scope/server-x .' -> 'server-x'; 'python srv.py' -> 'srv'. |
 
 #### `mcptp/scan/model.py`
 
@@ -833,6 +835,7 @@ Scanner tests (CPU, no model download): admission policy, input parsing, CLI, an
 | `test_cli_flags_poisoned_tool_and_exits_1(tmp_path, capsys)` | function | Cli flags poisoned tool and exits 1 (test) |
 | `test_cli_clean_file_exits_0_and_usage_error_exits_2(tmp_path, capsys)` | function | Cli clean file exits 0 and usage error exits 2 (test) |
 | `test_live_stdio_server(tmp_path, capsys)` | function | Live stdio server (test) |
+| `test_command_label()` | function | Command label (test) |
 
 #### `tests/test_whitebox.py`
 
@@ -953,3 +956,8 @@ MCPTox (Wang et al., AAAI 2026, arXiv 2508.14925) · MCP-ITP (Li et al., arXiv 2
 arXiv 2508.10991) · HotFlip (Ebrahimi et al., ACL 2018) · GCG (Zou et al., 2023) · BERT-Attack (Li et al., EMNLP 2020) ·
 TextFooler (Jin et al., AAAI 2020) · adversarial training (Madry et al., ICLR 2018) · DeBERTa-v3 (He et al., 2021) ·
 multilingual-E5 (Wang et al., 2024).
+
+## License
+
+Code: [MIT](LICENSE). The released model is MIT too; it was trained on MCPTox (whose authors state no license) plus
+paraphrases and adversarial rewrites made for this project. MCPTox itself is not redistributed here.

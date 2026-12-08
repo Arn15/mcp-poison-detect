@@ -31,6 +31,7 @@ DEFAULTS = {"ckpt": None, "repo_id": "aryennam/mcp-poison-detector", "private": 
             "fprs": [0.01, 0.05]}
 
 CARD = """---
+license: mit
 language: en
 library_name: transformers
 pipeline_tag: text-classification
@@ -48,8 +49,11 @@ Classifies an MCP tool description as benign or poisoned (implicit tool poisonin
 - **Input**: `NEW TOOL <tool name>: <description>`; score = logit margin `logit_poisoned - logit_benign`.
 - **Decision** (see `scanner_config.json`): with approved tools on the same server, flag if
   `margin - max(margin of approved tools) >= thresholds.approved`; otherwise flag if `margin >= thresholds.global`.
-- **Reported** (3 seeds, 1% validation-FPR target, unseen servers): 3.5% false alarms, 1.4% on hard negatives,
-  100% detection on every attack set, 0 genuine evasions under adaptive white-box attacks.
+- **Scanner results** (this checkpoint, CPU, 1% validation-FPR target, MCPTox test servers): 6.6% false alarms on
+  unseen servers (15.3% with the global threshold alone), 2.0% on hard negatives, 100% detection on every attack set
+  incl. 2-3 poisoned tools per server. Report (3 seeds): 0 genuine evasions under adaptive white-box attacks.
+- **License**: MIT. Training data: MCPTox (no license stated by its authors) + paraphrases and adversarial rewrites
+  made for this project.
 - **Limits**: description text only (not server code, rug-pulls or payloads split across tools); evaluated on one
   benchmark (MCPTox); attacks optimized against Qwen3-8B. Use as one layer of defense, not the only one.
 

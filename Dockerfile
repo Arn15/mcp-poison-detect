@@ -9,7 +9,7 @@ ENV PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1 HF_HOME=/opt/hf
 WORKDIR /app
 
 RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.1"
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
 COPY mcptp ./mcptp
 RUN pip install ".[scan]"
 

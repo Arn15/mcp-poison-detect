@@ -244,7 +244,9 @@ List the tools of running MCP servers (stdio or HTTP) with the official MCP Pyth
 | Name | Kind | Description |
 |---|---|---|
 | `list_server_tools(spec, timeout)` | function | Tools of one server from a client-config entry: {command, args, env} (stdio) or {url, headers, type} (HTTP). |
+| `list_server(spec, timeout)` | function | (the server's own name, if it reports one; its tools) for a client-config entry. |
 | `stdio_spec(command_line)` | function | Spec from a shell-style command line, e.g. 'npx -y @modelcontextprotocol/server-filesystem /tmp'. |
+| `command_label(spec)` | function | Readable server label from a stdio command: 'npx -y @scope/server-x .' -> 'server-x'; 'python srv.py' -> 'srv'. |
 
 ### `mcptp/scan/model.py`
 
@@ -659,6 +661,7 @@ Scanner tests (CPU, no model download): admission policy, input parsing, CLI, an
 | `test_cli_flags_poisoned_tool_and_exits_1(tmp_path, capsys)` | function | Cli flags poisoned tool and exits 1 (test) |
 | `test_cli_clean_file_exits_0_and_usage_error_exits_2(tmp_path, capsys)` | function | Cli clean file exits 0 and usage error exits 2 (test) |
 | `test_live_stdio_server(tmp_path, capsys)` | function | Live stdio server (test) |
+| `test_command_label()` | function | Command label (test) |
 
 ### `tests/test_whitebox.py`
 

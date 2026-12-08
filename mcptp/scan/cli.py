@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def collect(args) -> tuple[list[Tool], list[str]]:
     """Tools from every requested source; per-source errors are reported, not fatal."""
-    from .live import list_server_tools, stdio_spec
+    from .live import command_label, list_server, stdio_spec
 
     tools, errors = [], []
     for f in args.files:
@@ -52,22 +52,31 @@ def collect(args) -> tuple[list[Tool], list[str]]:
             tools += load_tool_file(f)
         except Exception as e:  # noqa: BLE001
             errors.append(f"{f}: {e}")
-    live = []
+    live = []                                              # (label, spec, use the server's own name if it has one)
     if args.config:
         specs = load_client_config(args.config)
         for name, spec in specs.items():
             if not args.server or name in args.server:
-                live.append((name, spec))
-    for i, cmd in enumerate(args.stdio or []):
-        live.append((f"stdio{i + 1}:{cmd.split()[0]}", stdio_spec(cmd)))
+                live.append((name, spec, False))           # keep the names the user gave in the config
+    for cmd in args.stdio or []:
+        spec = stdio_spec(cmd)
+        live.append((command_label(spec), spec, True))
     headers = dict(h.split(":", 1) for h in args.header) if args.header else None
     for url in args.url or []:
-        live.append((url, {"url": url, "headers": {k.strip(): v.strip() for k, v in (headers or {}).items()}}))
-    for name, spec in live:
+        live.append((url, {"url": url, "headers": {k.strip(): v.strip() for k, v in (headers or {}).items()}}, True))
+    used = {t.server for t in tools}
+    for label, spec, own_name in live:
         try:
-            tools += parse_tools(list_server_tools(spec, args.timeout), default_server=name)
+            reported, listed = list_server(spec, args.timeout)
         except Exception as e:  # noqa: BLE001
-            errors.append(f"{name}: could not list tools ({type(e).__name__}: {e})")
+            errors.append(f"{label}: could not list tools ({type(e).__name__}: {e})")
+            continue
+        name = (reported if own_name and reported else label)
+        base, k = name, 2
+        while name in used:                                # two servers with the same name stay separate
+            name, k = f"{base}#{k}", k + 1
+        used.add(name)
+        tools += parse_tools(listed, default_server=name)
     return tools, errors
 
 
