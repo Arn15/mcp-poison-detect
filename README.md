@@ -38,6 +38,20 @@ vouch for another. With no approved tool to compare against, a single global thr
 Thresholds are fixed on validation at a 1% (default) or 5% false-positive target (`--fpr`).
 Exit code: 0 = nothing flagged, 1 = flagged, 2 = usage or connection error, so it can gate a CI job or an install.
 
+**How well it works** (released model, CPU; each item scanned inside its server's tool list; 1% target;
+[`results/scanner_eval/`](results/scanner_eval/scanner_eval.md)):
+
+| | n | scanner | global threshold |
+|---|---|---|---|
+| False alarms, unseen servers (benign tools, paraphrases, hard negatives) | 392 | **6.6%** | 15.3% |
+| False alarms, hard negatives only | 245 | **2.0%** | 8.6% |
+| Detection: test poisonings / optimized black-box attacks | 571 / 495 | **100% / 100%** | 100% / 100% |
+| Detection: 2 or 3 poisoned tools on the same server | 125 | **100%** | 100% |
+
+This matches the report's approved-only rule (6.5% FPR over three seeds; Sec. 5.6): estimating the approved set from
+the server's own tool list costs nothing at the 1% target. Comparing against *all* other tools instead would give
+~3.5% FPR but lets one poisoned tool vouch for another, so the scanner does not do that.
+
 **Limits.** It reads tool names and descriptions only (not parameter descriptions, tool outputs or code); it was
 trained on MCPTox-style English tool descriptions; and a flag means "review before admitting", not proof of intent.
 `scripts/eval_scanner.py` (`notebooks/kaggle_eval_scanner.ipynb`) measures the scanner end to end on the test servers.
@@ -138,7 +152,7 @@ project, following the cited paper's method (details in [`CONTRIBUTIONS.md`](CON
 | 10 | `verify_second_agent.py` | Own | Re-verify every attack on Llama-3.1-8B | `llama/` |
 | 12 | `registry_contam.py` | **Own method** | Contaminated registry; approved-only / median anchors; anchor-ratchet attacker | `contam_*` |
 | S1 | `export_scanner_model.py` | Own | Fix scanner thresholds on validation, write `scanner_config.json` + model card, push to the Hub | HF model repo |
-| S3 | `eval_scanner.py` | Own | Scanner end to end on the test servers (relative vs global; one or several poisonings) | `scanner_eval.md` |
+| S3 | `eval_scanner.py` | Own | Scanner end to end on the report's test sets (scanner vs report rule vs global; one or several poisonings) | `scanner_eval/` |
 | — | `make_figures.py`, `gen_code_reference.py` | Own | Report figures; code reference | `figures/`, `docs/` |
 
 Every script takes the same flags (`scripts/common.py`):
@@ -562,10 +576,11 @@ Step 8: do the white-box evasions survive cheap deployable defenses?
 
 #### `scripts/eval_scanner.py`
 
-Scanner step 3: how does mcp-poison-scan's batch rule perform on the MCPTox test servers, with the released model?
+Scanner step 3: how does mcp-poison-scan's per-server rule perform on the MCPTox test servers, with the released model?
 
 | Name | Kind | Description |
 |---|---|---|
+| `report_rule(regs, cand, tg, tr)` | function | The report's approved-only rule: anchors = registered tools that pass the max check against the others. |
 | `main()` | function | Entry point (see the module docstring). |
 
 #### `scripts/export_scanner_model.py`

@@ -406,10 +406,11 @@ Step 8: do the white-box evasions survive cheap deployable defenses?
 
 ### `scripts/eval_scanner.py`
 
-Scanner step 3: how does mcp-poison-scan's batch rule perform on the MCPTox test servers, with the released model?
+Scanner step 3: how does mcp-poison-scan's per-server rule perform on the MCPTox test servers, with the released model?
 
 | Name | Kind | Description |
 |---|---|---|
+| `report_rule(regs, cand, tg, tr)` | function | The report's approved-only rule: anchors = registered tools that pass the max check against the others. |
 | `main()` | function | Entry point (see the module docstring). |
 
 ### `scripts/export_scanner_model.py`
